@@ -1,0 +1,81 @@
+data:
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  files:
+    ingredients: "Novel-Circular-Ingredient-Database-.csv"
+    economics: "Process-_-Economic-Parameters-for-circular-aquafeed-ingredients.csv"
+    adc: "Rainbow-Trout-Feed-Ingredient-Composition-_-Apparent-Digestibility-Coefficients-_ADC_.csv"
+    growth: "Rainbow-Trout-Nutritional-Requirements-_-Growth-Performance-Dataset.csv"
+
+digital_twin:
+  mode: "bioenergetics"  # options: stub | bioenergetics
+  fish_weight_g: 100
+  temperature_c: 15
+
+vect_gan:
+  latent_dim: 64
+  temperature: 1.0
+  max_proportion: 0.4
+  reward_weight: 0.1
+  batch_size: 32
+  learning_rate: 0.0002
+  checkpoint_dir: "models"
+
+optimizer:
+  population_size: 100
+  n_generations: 150
+
+pipeline:
+  n_candidates: 50
+  vect_gan_epochs: 50
+  top_k_min: 5
+
+outputs:
+  candidates_file: "outputs/candidates.csv"
+
+fish_scoring:
+  default_fish_weight_g: 100
+  default_temperature_c: 15
+  thresholds:
+    head:
+      label: "Omega-3"
+      metric: "omega_3_percent"
+      unit: "%"
+      higher_is_better: true
+      green_min: 5.0
+      yellow_min: 2.0
+    body:
+      label: "Digestible Protein"
+      metric: "digestible_protein"
+      unit: "%"
+      higher_is_better: true
+      green_min: 35.0
+      yellow_min: 20.0
+    belly:
+      label: "P:L Ratio"
+      metric: "protein_to_lipid_ratio"
+      unit: ""
+      higher_is_better: true
+      green_min: 2.0
+      yellow_min: 1.0
+    dorsal_fin:
+      label: "Health Index"
+      metric: "composite_health"
+      unit: ""
+      higher_is_better: true
+      green_min: 70.0
+      yellow_min: 40.0
+    tail:
+      label: "Cost Efficiency"
+      metric: "cost_per_kg_protein"
+      unit: "$/kg"
+      higher_is_better: false
+      green_min: 5.0
+      yellow_min: 10.0
+    pectoral_fins:
+      label: "Diversity"
+      metric: "ingredient_diversity"
+      unit: "sources"
+      higher_is_better: true
+      green_min: 3.0
+      yellow_min: 1.0
