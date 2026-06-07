@@ -79,7 +79,10 @@ def test_generated_proportions_sum_to_one():
     )
     train_vect_gan(FEATURES_PATH, epochs=5, config=cfg)
     df = generate_candidates(n=10, config=cfg)
-    prop_cols = [c for c in df.columns if c.startswith("ingredient")]
+    # Ingredient columns are everything except the evaluation columns — the
+    # GAN names them after real ingredients, not ``ingredient_*``.
+    eval_cols = {"cost", "SGR", "FCR", "Intake", "digestible_protein"}
+    prop_cols = [c for c in df.columns if c not in eval_cols]
     sums = df[prop_cols].sum(axis=1)
     assert np.allclose(sums, 1.0, atol=1e-4), (
         f"Proportion sums out of range: min={sums.min()}, max={sums.max()}"

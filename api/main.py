@@ -130,6 +130,7 @@ def _run_pipeline(run_id: str, goals: dict, top_k: int) -> None:
         cand = pd.read_csv(output_path)
         top_dp = float(cand["digestible_protein"].max()) if "digestible_protein" in cand.columns else 0.0
         top_fcr = float(cand["FCR"].min()) if "FCR" in cand.columns else 0.0
+        top_sgr = float(cand["SGR"].max()) if "SGR" in cand.columns else 0.0
 
         with sqlite3.connect(_DB_PATH) as conn:
             conn.execute(
@@ -143,7 +144,7 @@ def _run_pipeline(run_id: str, goals: dict, top_k: int) -> None:
                     run_id,
                     datetime.now(timezone.utc).isoformat(),
                     "complete",
-                    0.0,
+                    top_sgr,
                     top_fcr,
                     top_dp,
                     output_path,
@@ -269,7 +270,7 @@ def _compute_scores(candidate_idx: int) -> dict:
         raise HTTPException(status_code=404, detail=f"Candidate index {candidate_idx} out of range")
 
     row = cand.iloc[candidate_idx]
-    exclude = {"rank", "cost", "digestible_protein", "SGR", "FCR", "Intake"}
+    exclude = {"rank", "cost", "digestible_protein", "SGR", "FCR", "Intake", "source"}
     ingr_cols = [c for c in cand.columns if c not in exclude]
 
     # Weighted-average nutrients
