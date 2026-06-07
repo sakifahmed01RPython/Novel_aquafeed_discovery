@@ -29,8 +29,8 @@ The pipeline runs in 8 automated steps:
 | 4 | **Digital twin** | Evaluates each formulation using a **bioenergetics growth model** (Wisconsin framework) — predicts SGR, FCR, daily feed intake |
 | 5 | **MOGA** | NSGA-III multi-objective genetic algorithm optimises 293 ingredient proportions to minimise cost and maximise digestible protein |
 | 6 | **Bayesian optimisation** | BoFire suggests the next experimental trial (falls back to best Pareto solution if BoFire unavailable) |
-| 7 | **Pareto expansion** | If fewer than `top_k` Pareto-optimal solutions are found, pads with the best near-Pareto solutions from the final population |
-| 8 | **Save results** | Top-k formulations written to `outputs/candidates.csv` and displayed in the dashboard |
+| 7 | **Pool + twin re-evaluation** | The VECT-GAN candidates and the MOGA Pareto solutions are combined into one pool and re-scored by the digital twin (SGR/FCR/Intake). Each row is tagged with a `source` (`moga` \| `vect_gan`) so the generative proposals genuinely compete for the final slots |
+| 8 | **Save results** | Top-k formulations (ranked by digestible protein, de-duplicated) written to `outputs/candidates.csv` and displayed in the dashboard |
 
 ---
 
@@ -137,6 +137,7 @@ vect_gan:                     # GAN hyperparameters
   latent_dim: 64
   temperature: 1.0
   reward_weight: 0.1
+  steps_per_epoch: 50         # gradient steps per epoch (1 barely trains)
 optimizer:                    # MOGA settings
   population_size: 100
   n_generations: 150

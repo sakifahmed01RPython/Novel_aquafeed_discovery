@@ -30,6 +30,10 @@ _DE_LIPID = 39.5
 _DIGESTIBILITY_PROTEIN = 0.90
 _DIGESTIBILITY_LIPID = 0.95
 _PROTEIN_SYNTH_COST = 1.25
+# Scale (kJ / g feed) controlling how feed acceptance rises with dietary
+# energy density.  Tuned so realistic trout diets span ~0.6–0.97 acceptance
+# instead of saturating at 1.0 for any diet with CP >= 40 %.
+_ACCEPT_E_SCALE = 8.0
 
 
 def _temp_factor(temp: float) -> float:
@@ -113,8 +117,14 @@ def predict_growth(
     # -- Max consumption (g/day) --
     Cmax = _A_C * (fish_weight_g ** _B_C) * fT * fish_weight_g
 
-    # -- Palatability --
-    acceptance = max(0.30, min(1.0, cp / 40.0))
+    # -- Palatability / feed acceptance --
+    # Driven by dietary digestible-energy density (protein + lipid) so that
+    # intake varies across formulations rather than saturating at Cmax for
+    # every diet with CP >= 40 %.  Smoothly approaches Cmax for energy-dense
+    # feeds; never drops below a 0.30 floor (fish still nibble poor feed).
+    energy_density = (dp * _DE_PROTEIN + cl * _DE_LIPID) / 100.0  # kJ / g feed
+    acceptance = 0.30 + 0.70 * (1.0 - np.exp(-energy_density / _ACCEPT_E_SCALE))
+    acceptance = float(min(1.0, max(0.30, acceptance)))
     intake = Cmax * acceptance
 
     # -- Maintenance (g feed / day) --

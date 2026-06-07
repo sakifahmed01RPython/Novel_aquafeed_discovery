@@ -120,6 +120,7 @@ def train_vect_gan(
     batch_size = vg.get("batch_size", 32)
     lr = vg.get("learning_rate", 0.0002)
     checkpoint_dir = vg.get("checkpoint_dir", "models")
+    steps_per_epoch = max(1, int(vg.get("steps_per_epoch", 50)))
 
     # ---- load features (1 row per ingredient) ----
     feat_df = pd.read_csv(features_path)
@@ -150,53 +151,67 @@ def train_vect_gan(
     os.makedirs(checkpoint_dir, exist_ok=True)
 
     # ---- training ----
+    n_batches = max(1, batch_size)
     for epoch in range(1, epochs + 1):
-        n_batches = max(1, batch_size)
+        epoch_g_loss = 0.0
+        epoch_d_loss = 0.0
+        epoch_reward = 0.0
 
-        # -- train D --
-        z = torch.randn(n_batches, latent_dim, device=device)
-        fake = G(z, temperature=temperature).detach()
-        # "Real" formulations: uniform Dirichlet(alpha=1) samples
-        real = torch.from_numpy(
-            np.random.dirichlet(np.ones(n_ingredients), size=n_batches)
-        ).float().to(device)
+        # Multiple gradient steps per epoch — a single step per epoch barely
+        # moves the weights from initialisation (50 epochs == 50 steps).
+        for _step in range(steps_per_epoch):
+            # -- train D --
+            z = torch.randn(n_batches, latent_dim, device=device)
+            fake = G(z, temperature=temperature).detach()
+            # "Real" formulations: uniform Dirichlet(alpha=1) samples
+            real = torch.from_numpy(
+                np.random.dirichlet(np.ones(n_ingredients), size=n_batches)
+            ).float().to(device)
 
-        d_real = D(real)
-        d_fake = D(fake)
-        loss_D = criterion(d_real, torch.ones_like(d_real)) + criterion(
-            d_fake, torch.zeros_like(d_fake)
-        )
-        opt_D.zero_grad()
-        loss_D.backward()
-        opt_D.step()
+            d_real = D(real)
+            d_fake = D(fake)
+            loss_D = criterion(d_real, torch.ones_like(d_real)) + criterion(
+                d_fake, torch.zeros_like(d_fake)
+            )
+            opt_D.zero_grad()
+            loss_D.backward()
+            opt_D.step()
 
-        # -- train G --
-        z = torch.randn(n_batches, latent_dim, device=device)
-        fake = G(z, temperature=temperature)
-        d_fake = D(fake)
-        loss_G_bce = criterion(d_fake, torch.ones_like(d_fake))
+            # -- train G --
+            z = torch.randn(n_batches, latent_dim, device=device)
+            fake = G(z, temperature=temperature)
+            d_fake = D(fake)
+            loss_G_bce = criterion(d_fake, torch.ones_like(d_fake))
 
-        fake_np = fake.detach().cpu().numpy()
-        rewards = [_compute_reward(r, dp_arr) for r in fake_np]
-        mean_reward = float(np.mean(rewards)) if rewards else 0.0
+            fake_np = fake.detach().cpu().numpy()
+            rewards = [_compute_reward(r, dp_arr) for r in fake_np]
+            mean_reward = float(np.mean(rewards)) if rewards else 0.0
 
-        loss_G = loss_G_bce - reward_weight * mean_reward
+            loss_G = loss_G_bce - reward_weight * mean_reward
 
-        opt_G.zero_grad()
-        loss_G.backward()
-        opt_G.step()
+            opt_G.zero_grad()
+            loss_G.backward()
+            opt_G.step()
+
+            epoch_g_loss += loss_G.item()
+            epoch_d_loss += loss_D.item()
+            epoch_reward += mean_reward
+
+        epoch_g_loss /= steps_per_epoch
+        epoch_d_loss /= steps_per_epoch
+        epoch_reward /= steps_per_epoch
 
         if epoch % 10 == 0 or epoch == 1:
             logger.info(
                 "Epoch %3d/%d  G_loss=%.4f  D_loss=%.4f  mean_reward=%.4f",
                 epoch,
                 epochs,
-                loss_G.item(),
-                loss_D.item(),
-                mean_reward,
+                epoch_g_loss,
+                epoch_d_loss,
+                epoch_reward,
             )
 
-        if epoch % 10 == 0:
+        if epoch % 10 == 0 or epoch == epochs:
             ckpt = {
                 "epoch": epoch,
                 "G_state_dict": G.state_dict(),
@@ -274,6 +289,7 @@ def generate_candidates(
 
     # Evaluate
     dp_col = None
+    cost_col = None
     features_path = os.path.join(
         config.get("data", {}).get("processed_dir", "data/processed"),
         "features.csv",
@@ -286,8 +302,20 @@ def generate_candidates(
         )
         if dp_col_name is not None:
             dp_col = feat[dp_col_name].fillna(0).values.astype(np.float32)
+        # Cost per ingredient — same lookup order as the MOGA optimiser, so
+        # GAN candidates carry a ``cost`` comparable with the Pareto front.
+        cost_col_name = next(
+            (c for c in feat.columns if "cost_per_kg_usd_eur" in c.lower()),
+            None,
+        )
+        if cost_col_name is None:
+            cost_col_name = next(
+                (c for c in feat.columns if "cost_per_kg" in c.lower()), None
+            )
+        if cost_col_name is not None:
+            cost_col = feat[cost_col_name].fillna(0).values.astype(np.float32)
 
-    sgr, fcr, intake, dp_score = [], [], [], []
+    sgr, fcr, intake, dp_score, cost_vals = [], [], [], [], []
     for _, row in df.iterrows():
         ingr_vec = {str(i): row[c] for i, c in enumerate(ingr_names)}
         twin = fishmet_growth_predictor(ingr_vec)
@@ -300,6 +328,12 @@ def generate_candidates(
         else:
             dp_score.append(0.0)
 
+        if cost_col is not None:
+            cost_vals.append(float(np.dot(row.values[:n_ingredients], cost_col)))
+        else:
+            cost_vals.append(0.0)
+
+    df["cost"] = cost_vals
     df["SGR"] = sgr
     df["FCR"] = fcr
     df["Intake"] = intake

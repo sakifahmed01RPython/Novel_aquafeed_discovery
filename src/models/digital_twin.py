@@ -109,11 +109,23 @@ def validate_twin(
     if fcr_col is None:
         logger.warning("No FCR column found in %s", growth_path)
 
+    # Per-trial ingredient formulations are NOT recorded in the growth
+    # dataset, so we validate against a representative uniform diet over all
+    # known ingredients.  This still exercises the real nutrient-weighted
+    # bioenergetics model — the previous ``{"dummy": 1.0}`` used a non-integer
+    # key that ``_weighted_nutrient`` silently skipped, yielding an all-zero
+    # diet and a meaningless constant prediction.
+    if _features is not None and len(_features) > 0:
+        n_ing = len(_features)
+        rep_diet = {str(i): 1.0 / n_ing for i in range(n_ing)}
+    else:
+        rep_diet = {}
+
     sgr_errors = []
     fcr_errors = []
 
     for _, row in sample.iterrows():
-        pred = fishmet_growth_predictor({"dummy": 1.0})
+        pred = fishmet_growth_predictor(rep_diet)
 
         if sgr_col is not None and not pd.isna(row.get(sgr_col)):
             sgr_errors.append(abs(pred["SGR"] - float(row[sgr_col])))

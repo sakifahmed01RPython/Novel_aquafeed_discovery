@@ -19,6 +19,7 @@ vect_gan:
   reward_weight: 0.1
   batch_size: 32
   learning_rate: 0.0002
+  steps_per_epoch: 50   # gradient steps per epoch (1 barely trains the GAN)
   checkpoint_dir: "models"
 
 optimizer:

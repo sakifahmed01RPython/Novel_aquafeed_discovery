@@ -139,35 +139,74 @@ def run_discovery(
     )
     t = _log_step(6, "Bayesian optimisation", t)
 
-    # ---- Step 7: Evaluate with digital twin ----
-    logger.info("Step 7: Evaluating formulations with digital twin ...")
+    # ---- Build combined candidate pool (MOGA Pareto + VECT-GAN) ----
+    # The generative model's proposals now COMPETE with the MOGA solutions for
+    # the final top-k, instead of being generated and discarded.
+    non_ingr = {"rank", "cost", "digestible_protein", "SGR", "FCR", "Intake", "source"}
+
+    pareto = pareto.copy()
+    pareto["source"] = "moga"
+
+    # Drop the GAN's own twin columns so the whole pool is re-evaluated under
+    # identical conditions; keep its ingredient proportions, cost and dp.
+    gan_pool = candidates.drop(
+        columns=[c for c in ("SGR", "FCR", "Intake") if c in candidates.columns]
+    ).copy()
+    if "cost" not in gan_pool.columns:
+        gan_pool["cost"] = 0.0
+    gan_pool["source"] = "vect_gan"
+
+    pool = pd.concat([pareto, gan_pool], ignore_index=True, sort=False)
+    # Ingredient proportion columns, ordered as in features.csv (row i ↔ index i)
+    ingr_cols = [c for c in pareto.columns if c not in non_ingr]
+    pool[ingr_cols] = pool[ingr_cols].fillna(0.0)
+    logger.info(
+        "Candidate pool: %d MOGA + %d VECT-GAN = %d total formulations",
+        len(pareto),
+        len(gan_pool),
+        len(pool),
+    )
+
+    # ---- Step 7: Evaluate the whole pool with the digital twin ----
+    logger.info("Step 7: Evaluating %d formulations with digital twin ...", len(pool))
     from src.models.digital_twin import fishmet_growth_predictor
 
-    # Use ingredient columns only (exclude cost, digestible_protein, rank)
-    exclude = {"rank", "cost", "digestible_protein", "SGR", "FCR", "Intake"}
-    ingr_cols = [c for c in pareto.columns if c not in exclude]
     sgr_list, fcr_list, intake_list = [], [], []
-    for _, row in pareto.iterrows():
+    for _, row in pool.iterrows():
         prop = {str(i): row[c] for i, c in enumerate(ingr_cols)}
         twin_out = fishmet_growth_predictor(prop)
         sgr_list.append(twin_out.get("SGR", 0))
         fcr_list.append(twin_out.get("FCR", 0))
         intake_list.append(twin_out.get("Intake", 0))
-    pareto = pareto.copy()
-    pareto["SGR"] = sgr_list
-    pareto["FCR"] = fcr_list
-    pareto["Intake"] = intake_list
+    pool["SGR"] = sgr_list
+    pool["FCR"] = fcr_list
+    pool["Intake"] = intake_list
     t = _log_step(7, "Twin evaluation", t)
 
-    # ---- Step 8 & 9: Select top-k and save ----
+    # ---- Step 8 & 9: Rank, de-duplicate, select top-k and save ----
     logger.info("Step 8: Selecting top %d formulations ...", top_k)
-    top = pareto.head(top_k).copy()
+    pool.sort_values("digestible_protein", ascending=False, inplace=True)
+    pool["_dedup"] = (
+        pool["cost"].round(4).astype(str)
+        + "_"
+        + pool["digestible_protein"].round(4).astype(str)
+    )
+    pool.drop_duplicates(subset="_dedup", keep="first", inplace=True)
+    pool.drop(columns="_dedup", inplace=True)
+    pool.reset_index(drop=True, inplace=True)
+
+    top = pool.head(top_k).copy()
     top.insert(0, "rank", range(1, len(top) + 1))
+    logger.info(
+        "Top %d formulation sources: %s",
+        len(top),
+        top["source"].value_counts().to_dict(),
+    )
 
     output_path = str(config["outputs"]["candidates_file"])
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     top.to_csv(output_path, index=False)
-    t = _log_step(7, "Save results", t)
+    t = _log_step(8, "Save results", t)
 
     # ---- Step 9: Summary table ----
     _print_summary(top)
